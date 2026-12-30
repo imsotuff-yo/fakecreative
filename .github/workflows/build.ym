@@ -1,0 +1,187 @@
+name: Build Jarvis
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create the mod files
+        run: |
+          mkdir -p src/main/java/jarvis/mixin src/main/resources/assets/jarvis/sounds
+          cat > settings.gradle <<'END'
+          pluginManagement {
+              repositories {
+                  maven { url = 'https://maven.fabricmc.net/' }
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          rootProject.name = 'jarvis'
+          END
+          cat > build.gradle <<'END'
+          plugins { id 'net.fabricmc.fabric-loom-remap' version '1.17.21' }
+          version = '2.0.0'
+          dependencies {
+              minecraft 'com.mojang:minecraft:1.21.11'
+              mappings loom.officialMojangMappings()
+              modImplementation 'net.fabricmc:fabric-loader:0.18.4'
+          }
+          tasks.withType(JavaCompile).configureEach { it.options.release = 21 }
+          END
+          cat > src/main/resources/fabric.mod.json <<'END'
+          {"schemaVersion":1,"id":"jarvis","version":"2.0.0","name":"Jarvis","environment":"client",
+           "mixins":["jarvis.mixins.json"],
+           "depends":{"fabricloader":">=0.18.0","minecraft":"1.21.11","fabric-api":"*"}}
+          END
+          cat > src/main/resources/jarvis.mixins.json <<'END'
+          {"required":true,"package":"jarvis.mixin","compatibilityLevel":"JAVA_21",
+           "client":["MinecraftMixin","ConnectionMixin"],"injectors":{"defaultRequire":1}}
+          END
+          cat > src/main/resources/assets/jarvis/sounds.json <<'END'
+          {"song":{"sounds":[{"name":"jarvis:song","stream":true}]}}
+          END
+          cat > src/main/java/jarvis/Jarvis.java <<'END'
+          package jarvis;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+          import net.minecraft.client.resources.sounds.SoundInstance;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.resources.Identifier;
+          import net.minecraft.sounds.SoundEvent;
+          import net.minecraft.world.effect.MobEffects;
+
+          public final class Jarvis {
+              private static boolean modOn = true, songOn = true, had, out;
+              private static int timer;
+              private static SoundInstance playing;
+
+              public static void tick() {
+                  Minecraft mc = Minecraft.getInstance();
+                  if (mc.player == null) { had = out = false; return; }
+                  if (!modOn) return;
+                  if (mc.player.hasEffect(MobEffects.STRENGTH)) {
+                      had = true;
+                      out = false;
+                  } else if (had) {
+                      had = false;
+                      out = true;
+                      timer = 0;
+                      alert("Sir, your strength has run out. Pot up!");
+                  } else if (out && ++timer >= 2400) { // 2400 ticks = 2 minutes
+                      timer = 0;
+                      alert("Reminder, sir: you need to pot up.");
+                  }
+              }
+
+              public static void toggleMod() {
+                  modOn = !modOn;
+                  had = out = false;
+                  if (!modOn) stopSong();
+                  say(modOn ? "on" : "off");
+              }
+
+              public static void toggleSong() {
+                  songOn = !songOn;
+                  if (!songOn) stopSong();
+                  say(songOn ? "Song on" : "Song off");
+              }
+
+              private static void alert(String message) {
+                  say(message);
+                  if (!songOn) return;
+                  stopSong();
+                  playing = SimpleSoundInstance.forUI(SoundEvent.createVariableRangeEvent(
+                      Identifier.fromNamespaceAndPath("jarvis", "song")), 1.0f, 1.0f);
+                  Minecraft.getInstance().getSoundManager().play(playing);
+              }
+
+              private static void stopSong() {
+                  if (playing != null) Minecraft.getInstance().getSoundManager().stop(playing);
+                  playing = null;
+              }
+
+              private static void say(String message) {
+                  Minecraft mc = Minecraft.getInstance();
+                  if (mc.player != null) {
+                      mc.player.displayClientMessage(Component.literal("\u00a7b[Jarvis] \u00a7f" + message), false);
+                  }
+              }
+          }
+          END
+          cat > src/main/java/jarvis/mixin/MinecraftMixin.java <<'END'
+          package jarvis.mixin;
+
+          import jarvis.Jarvis;
+          import net.minecraft.client.Minecraft;
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.injection.At;
+          import org.spongepowered.asm.mixin.injection.Inject;
+          import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+          @Mixin(Minecraft.class)
+          public class MinecraftMixin {
+              @Inject(method = "tick", at = @At("TAIL"))
+              private void jarvis$tick(CallbackInfo ci) {
+                  Jarvis.tick();
+              }
+          }
+          END
+          cat > src/main/java/jarvis/mixin/ConnectionMixin.java <<'END'
+          package jarvis.mixin;
+
+          import jarvis.Jarvis;
+          import net.minecraft.client.multiplayer.ClientPacketListener;
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.injection.At;
+          import org.spongepowered.asm.mixin.injection.Inject;
+          import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+          @Mixin(ClientPacketListener.class)
+          public class ConnectionMixin {
+              @Inject(method = "sendCommand", at = @At("HEAD"), cancellable = true)
+              private void jarvis$command(String command, CallbackInfo ci) {
+                  if (command.equals("jarvis")) {
+                      Jarvis.toggleMod();
+                      ci.cancel();
+                  } else if (command.equals("jarvissong")) {
+                      Jarvis.toggleSong();
+                      ci.cancel();
+                  }
+              }
+          }
+          END
+      - name: Make the song
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y vorbis-tools
+          python3 - <<'END'
+          import math, struct, wave
+          notes = [(62,.5),(69,.5),(74,1),(73,.5),(71,.5),(69,1),(66,.5),(69,.5),(71,1),(76,1),(74,2)]
+          data = bytearray()
+          for note, beats in notes * 2:
+              f = 440 * 2 ** ((note - 69) / 12)
+              n = int(44100 * beats * 0.42)
+              for i in range(n):
+                  t = i / 44100
+                  v = sum(math.sin(2 * math.pi * f * k * t) / k for k in range(1, 6))
+                  env = min(1, t / 0.01, (n - i) / 3500)
+                  data += struct.pack('<h', int(v * env * 9000))
+          with wave.open('song.wav', 'wb') as w:
+              w.setnchannels(1)
+              w.setsampwidth(2)
+              w.setframerate(44100)
+              w.writeframes(bytes(data))
+          END
+          oggenc song.wav -o src/main/resources/assets/jarvis/sounds/song.ogg
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.5.1
+      - run: gradle build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-mod
+          path: build/libs/*.jar
