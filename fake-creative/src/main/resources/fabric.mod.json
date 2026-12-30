@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "fakecreative",
+  "version": "1.0.0",
+  "name": "Fake Creative",
+  "description": "Makes your own screen look like creative mode. Gives no creative abilities.",
+  "environment": "client",
+  "mixins": [
+    "fakecreative.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.18.0",
+    "minecraft": "1.21.11",
+    "java": ">=21"
+  }
+}

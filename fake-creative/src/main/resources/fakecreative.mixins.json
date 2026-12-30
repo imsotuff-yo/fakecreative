@@ -1,0 +1,15 @@
+{
+  "required": true,
+  "package": "fakecreative.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "MinecraftMixin",
+    "ConnectionMixin",
+    "GameModeMixin",
+    "PlayerMixin",
+    "CreativeScreenMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
